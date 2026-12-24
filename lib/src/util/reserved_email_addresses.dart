@@ -1251,7 +1251,7 @@ class ReservedEmailAddresses {
     'zip',
     'zm',
     'zuck',
-    'zw'
+    'zw',
   };
 
   /// Checks whether the [localPart] is a commonly reserved email address.

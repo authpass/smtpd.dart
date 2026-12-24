@@ -10,23 +10,15 @@ import 'package:smtpd/src/smtpd_commands.dart';
 
 final _logger = Logger('smtpd_base');
 
-class SmtpConfig {
-  SmtpConfig({
-    required this.address,
-    required this.port,
-    required this.hostname,
-  });
-
-  final InternetAddress address;
-  final int port;
-
-  final String hostname;
+class SmtpConfig({
+  required final InternetAddress address,
+  required final int port,
+  required final String hostname,
+}) {
   final appName = 'dart smtpd';
 }
 
-abstract class MailHandler {
-  const MailHandler();
-
+abstract class const MailHandler() {
   /// called on RCPT TO: before adding to envelope.
   /// Must either return an error code, or success.
   /// Address will only be added to envelope
@@ -35,35 +27,40 @@ abstract class MailHandler {
 
   /// called when the message and data is received. ready to be sent.
   Future<SmtpStatusMessage> handleMail(
-      SmtpClient client, MailObject mailObject);
+    SmtpClient client,
+    MailObject mailObject,
+  );
 }
 
-class BaseMailHandler extends MailHandler {
-  const BaseMailHandler();
-
+class const BaseMailHandler() extends MailHandler {
   @override
   Future<SmtpStatusMessage> handleMail(
-      SmtpClient client, MailObject mailObject) async {
+    SmtpClient client,
+    MailObject mailObject,
+  ) async {
     return SmtpStatusMessage.successCompleted;
   }
 
   @override
   Future<SmtpStatusMessage> verifyAddress(
-      SmtpClient client, String address) async {
+    SmtpClient client,
+    String address,
+  ) async {
     return SmtpStatusMessage.successCompleted;
   }
 }
 
-class SmtpServer {
-  SmtpServer(this.config, {this.mailHandler = const BaseMailHandler()}) {
+class SmtpServer(
+  final SmtpConfig config, {
+  final MailHandler mailHandler = const BaseMailHandler(),
+}) {
+  this {
     for (final command in createCommands()) {
       command.init(this);
       _commands.add(command);
     }
   }
 
-  final SmtpConfig config;
-  final MailHandler mailHandler;
   final List<SmtpCommand> _commands = [];
   List<SmtpCommand> get commands => _commands;
 
@@ -86,9 +83,10 @@ class SmtpServer {
         return await _bind();
       } catch (e, stackTrace) {
         _logger.severe(
-            'Got an exception, closed socket bind. Trying to rebind shortly',
-            e,
-            stackTrace);
+          'Got an exception, closed socket bind. Trying to rebind shortly',
+          e,
+          stackTrace,
+        );
         await Future<void>.delayed(const Duration(seconds: 1));
       }
     }
@@ -119,8 +117,9 @@ class SmtpServer {
           stackTrace,
         );
         try {
-          await client
-              .writeStatus(SmtpStatusMessage.failureAborted.withMessage('$e'));
+          await client.writeStatus(
+            SmtpStatusMessage.failureAborted.withMessage('$e'),
+          );
         } catch (e) {
           // ignore for now.
         }
@@ -130,7 +129,10 @@ class SmtpServer {
           clientSocket.destroy();
         } catch (e, stackTrace) {
           _logger.warning(
-              'Exception while destroying connection', e, stackTrace);
+            'Exception while destroying connection',
+            e,
+            stackTrace,
+          );
         }
       }
     }
@@ -138,77 +140,65 @@ class SmtpServer {
 
   Future<void> _handleConnection(Socket clientSocket, SmtpClient client) async {
     await client.writeCrLf('220 ${config.hostname} ${config.appName}');
-//      client.transform<String>(Utf8Decoder(allowMalformed: true));
-    ;
-    final lines = Utf8Decoder(allowMalformed: true)
+    final lines = const Utf8Decoder(allowMalformed: true)
         .bind(clientSocket)
-        .transform(LineSplitter());
-    InProgressReader? _inProgressCommand;
+        .transform(const LineSplitter());
+    InProgressReader? readInProgress;
     await for (final line in lines) {
-      if (_inProgressCommand != null) {
-        final status = await _inProgressCommand!(line);
+      if (readInProgress != null) {
+        final status = await readInProgress(line);
         if (status != null) {
-          _inProgressCommand = null;
+          readInProgress = null;
           await client.writeStatus(status);
         }
         continue;
       }
-      final commandLine = _splitCommand(line);
+      final (:name, :argument) = _splitCommand(line);
       _logger.finest('Received line: $line');
-      final commandName = commandLine[0];
-      final command =
-          _commands.firstWhereOrNull((element) => element.name == commandName);
+      final command = _commands.firstWhereOrNull(
+        (element) => element.name == name,
+      );
       if (command == null) {
-        await client
-            .writeCrLf('500 Error: command "$commandName" not recognized');
+        await client.writeCrLf('500 Error: command "$name" not recognized');
         continue;
       }
-      final result = await command.execute(client, commandLine[1]);
-      final status = result.status;
-      await client.writeCrLf('${status.code} ${status.message}');
+      final result = await command.execute(client, argument);
+      await client.writeStatus(result.status);
 
-      await result.when(
-        success: (message) async {},
-        error: (message) async {},
-        inProgress: (message, commandInProgress) async {
-          _inProgressCommand = commandInProgress;
-        },
-        closeConnection: (message) async {
+      switch (result) {
+        case ResultSuccess() || ResultError():
+          break;
+        case ResultInProgress(:final readLine):
+          readInProgress = readLine;
+        case ResultCloseConnection():
           _logger.fine('Closing connection to ${clientSocket.remoteAddress}');
           await clientSocket.close();
-        },
-      );
+      }
     }
   }
 
-  List<String> _splitCommand(String line) {
+  ({String name, String argument}) _splitCommand(String line) {
     final idx = line.indexOf(' ');
     if (idx < 0) {
-      return [line, ''];
-    } else {
-      return [line.substring(0, idx), line.substring(idx + 1)];
+      return (name: line, argument: '');
     }
+    return (name: line.substring(0, idx), argument: line.substring(idx + 1));
   }
 
   @protected
   List<SmtpCommand> createCommands() => [
-        CommandEhlo(),
-        CommandHelp(),
-        CommandEhlo(),
-        CommandQuit(),
-        CommandMail(),
-        CommandRcpt(),
-        CommandData(),
-        CommandRset(),
-      ];
+    CommandEhlo(),
+    CommandHelp(),
+    CommandEhlo(),
+    CommandQuit(),
+    CommandMail(),
+    CommandRcpt(),
+    CommandData(),
+    CommandRset(),
+  ];
 }
 
-class SmtpClient {
-  SmtpClient(this.client, this.mailHandler);
-
-  final MailHandler mailHandler;
-  final Socket client;
-
+class SmtpClient(final Socket client, final MailHandler mailHandler) {
   /// remote host name, set by EHLO
   String? remoteHostName;
 
@@ -230,22 +220,23 @@ class SmtpClient {
   }
 
   void mailAddRecipient(String address) {
-    mailObject = mailObject.copyWith
-        .envelope(recipient: [...mailObject.envelope.recipient, address]);
+    mailObject = mailObject.copyWith.envelope(
+      recipient: [...mailObject.envelope.recipient, address],
+    );
   }
 
   Future<SmtpStatusMessage> mailFinished(String data) async {
     try {
-      return mailHandler.handleMail(this, mailObject.copyWith(content: data));
+      return await mailHandler.handleMail(
+        this,
+        mailObject.copyWith(content: data),
+      );
     } finally {
       reset();
     }
   }
 
   void mailSetSender(String address, {Map<String, String> params = const {}}) {
-    mailObject = mailObject.copyWith.envelope(
-      sender: address,
-      params: params,
-    );
+    mailObject = mailObject.copyWith.envelope(sender: address, params: params);
   }
 }
